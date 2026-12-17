@@ -299,8 +299,23 @@ select:hover,#build:hover{background-color:#303943}
 @media(max-width:840px),(hover:none),(any-pointer:coarse){
  .quick{opacity:1;pointer-events:auto;z-index:1;width:26px;height:26px}
 }
+.picker{position:relative;max-width:40%;min-width:0}
+#build{display:flex;justify-content:flex-start;max-width:100%;width:100%;font-size:14px;letter-spacing:0;font-weight:560;background-color:#151d25;border:1px solid #404c57;padding:9px 34px 9px 12px;background-position:right 10px center;min-width:min(165px,100%)}
+#build:hover,#build[aria-expanded=true]{border-color:#ae8958}
+#build span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#buildMenu{position:absolute;top:calc(100% + 5px);left:0;z-index:5;min-width:100%;width:max-content;max-width:min(330px,80vw);max-height:min(300px,45vh);overflow:auto;background:#18222c;padding:4px;border:1px solid #49545f;border-radius:6px;box-shadow:0 10px 24px #0007}
+#buildMenu button{border:0;box-shadow:none;background:none;width:100%;font-size:13px;font-weight:460;letter-spacing:0;text-align:left;justify-content:start;padding:8px;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+#buildMenu i,#buildMenu svg{width:14px;height:14px;flex:none}
+#buildMenu [aria-checked=true]{color:#ffcf91;background:#43352a}
+#buildMenu button:hover,#buildMenu button:focus-visible{background:#33414f;outline:none}
+.saved .grow{font-size:13px;font-weight:500}
+#warning{background:#503222;color:#ffddae;padding:12px 16px;text-align:center;position:sticky;top:0;z-index:10;font-size:13px}
+@media(max-width:620px){.picker{width:calc(100% - 74px);max-width:calc(100% - 74px)}.actions #build{max-width:100%}}
+.actions #buildMenu button svg{display:block}
+#buildMenu button{min-height:34px}
+@media(any-pointer:coarse){#buildMenu button{min-height:42px}}
 </style><header><nav><svg class=logo viewBox="0 0 50 50"><path fill="#dc5037" fill-rule="evenodd" d="M3 4L46 2 48 46 2 48ZM3 8L37 47 47 40 10 3ZM25 12L39 10 38 24ZM10 26L23 39 9 40Z"/></svg><strong class="grow brand">Midway of Madness Build Planner</strong>
-<button onclick="library()" id=lib>Saved builds</button><button onclick="catalog()" id=db>Item database</button></nav></header>
+<button onclick="library()" id=lib>Saved builds</button><button onclick="catalog()" id=db>Item database</button></nav></header><div id=warning role=alert hidden></div>
 <div class=banner>
 <svg class=crest aria-hidden=true viewBox="0 0 50 50"><path fill="#dc5037" fill-rule="evenodd" d="M3 4L46 2 48 46 2 48ZM3 8L37 47 47 40 10 3ZM25 12L39 10 38 24ZM10 26L23 39 9 40Z"/></svg><div class=inside><div class=row><h1>Select hero</h1></div><div class=heroes id=heroes></div></div></div>
 <main><div class=stack><section><div id=inventory></div><div id=keeps></div></section><section id=recipe></section></div></main>
@@ -330,6 +345,7 @@ function validate(s){
  if(s.list.length===s.index.length&&[3,4].includes(s.list.length)){
   while(s.list.length<H.length){s.list.push([blank()]);s.index.push(0)}
  }
+ if(s.list.length!==H.length||s.index.length!==H.length)throw Error()
  delete s.recent
  H.forEach((hero,i)=>{
  let l=s.list[i];if(!Array.isArray(l)||!Number.isInteger(s.index[i])||!l[s.index[i]])throw Error()
@@ -340,7 +356,106 @@ function validate(s){
  }})
  return s
 }
-try{let raw=localStorage.getItem(key);if(raw)state=validate(JSON.parse(raw))}catch{}
+const backupKey=key+'.previous'
+let original=null,blocked='',dirty=false,recovering=false
+const unavailable='Browser storage is unavailable or full. Changes are temporary until Save succeeds.'
+function warn(message,refresh=false){
+ const el=$('warning')
+ el.textContent=message
+ if(refresh){
+  const btn=document.createElement('button')
+  btn.textContent='Load latest'
+  btn.onclick=()=>location.reload()
+  el.append(' ',btn)
+ }
+ el.hidden=false
+ $('status').textContent=message
+}
+try{
+ original=localStorage.getItem(key)
+ if(original!==null){
+  try{state=validate(JSON.parse(original))}
+  catch{
+   try{state=validate(JSON.parse(localStorage.getItem(backupKey)));recovering=true}
+   catch{blocked='Saved builds could not be read. The original data is untouched. Changes in this tab cannot be saved.'}
+  }
+ }
+}catch{blocked=unavailable}
+let lastState=JSON.stringify(state)
+function conflict(){
+ blocked='Another tab changed these builds. Load the latest version before editing. Unsaved changes in this tab will be discarded.'
+ warn(blocked,true)
+}
+function syncTabs(){
+ try{
+  const fresh=localStorage.getItem(key)
+  if(fresh===original)return
+  if(blocked||dirty||modal.open||fresh===null)return conflict()
+  const next=validate(JSON.parse(fresh))
+  // Keep the current hero and named build open when they still exist.
+  const j=heroIndex(),i=next.list[j].findIndex(x=>x.name===b.name)
+  next.hero=h
+  if(i>=0)next.index[j]=i
+  original=fresh;state=next;lastState=JSON.stringify(state)
+  recovering=false;resetView()
+  $('status').textContent='Updated from another tab'
+ }catch{conflict()}
+}
+window.addEventListener('storage',e=>{if(e.key===key||e.key===null)syncTabs()})
+window.addEventListener('pageshow',e=>{if(e.persisted)syncTabs()})
+window.addEventListener('beforeunload',e=>{if(dirty&&!blocked){e.preventDefault();e.returnValue=true}})
+function persist(force=false){
+ if(blocked){warn(blocked,blocked.startsWith('Another'));return false}
+ const next=JSON.stringify(state)
+ if(!force&&recovering&&next===lastState){warn('Recovered the previous local copy. Select Save to keep it.');return false}
+ try{
+  if(next!==lastState||force||dirty){
+   if(localStorage.getItem(key)!==original){conflict();return false}
+   if(next!==lastState||force){
+    if(original!==null&&!recovering&&next!==original){
+     try{localStorage.setItem(backupKey,original)}catch{}
+    }
+    localStorage.setItem(key,next)
+    if(original===null){try{localStorage.setItem(backupKey,next)}catch{}}
+    original=next;lastState=next;recovering=false
+   }
+   dirty=false;$('warning').hidden=true
+  }
+  $('status').innerHTML='<span class=accent>'+ico('check')+'</span> &nbsp; Autosave · This browser only'
+  return true
+ }catch{dirty=true;warn(unavailable);return false}
+}
+function switchBuild(i){
+ state.index[heroIndex()]=i
+ resetView()
+ $('build').focus()
+}
+function buildPicker(l){
+ return `<div class="picker"><button id=build aria-label="Build: ${esc(b.name)}" aria-haspopup="menu" aria-expanded="false" onclick="toggleBuilds()" onkeydown="if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();toggleBuilds()}"><span>${esc(b.name)}</span></button><div id=buildMenu role=menu aria-label="Choose build" hidden>${l.map((x,i)=>`<button role=menuitemradio aria-checked="${x===b}" tabindex=-1 onclick="switchBuild(${i})">${x===b?ico('check'):'<i></i>'}<span>${esc(x.name)}</span></button>`).join('')}</div></div>`
+}
+function closeBuilds(focus=false){
+ $('buildMenu').hidden=true
+ $('build').setAttribute('aria-expanded','false')
+ if(focus)$('build').focus()
+}
+function toggleBuilds(){
+ const menu=$('buildMenu')
+ if(!menu.hidden)return closeBuilds(true)
+ menu.hidden=false;$('build').setAttribute('aria-expanded','true')
+ menu.querySelector('[aria-checked=true]').focus()
+}
+document.addEventListener('click',e=>{if(!e.target.closest('.picker'))closeBuilds()})
+document.addEventListener('focusin',e=>{if(!e.target.closest('.picker'))closeBuilds()})
+document.addEventListener('keydown',e=>{
+ const m=$('buildMenu')
+ if(m.hidden)return
+ if(e.key==='Escape'){e.preventDefault();return closeBuilds(true)}
+ const items=[...m.children],n=items.length,i=items.indexOf(document.activeElement)
+ let k=({ArrowDown:(i+1)%n,ArrowUp:(i+n-1)%n,Home:0,End:n-1})[e.key]
+ if(k===undefined&&e.key.length===1&&e.key!==' '&&!e.ctrlKey&&!e.metaKey)
+  k=items.findIndex(el=>el.innerText.trim().toLowerCase().startsWith(e.key.toLowerCase()))
+ if(k>=0){e.preventDefault();items[k].focus()}
+})
 function parts(k){return D[k].v[b.variants[k]||0]}
 function leaves(k,path=''){
  if(!k)return []
@@ -376,7 +491,7 @@ function souvenirMatches(){
 }
 function toggleSv(k){
  if(!S[k]?.pool[h])return
- b.sv=b.sv.includes(k)?b.sv.filter(x=>x!==k):[...b.sv,k]
+ b.saved=true;b.sv=b.sv.includes(k)?b.sv.filter(x=>x!==k):[...b.sv,k]
  render()
  if(modal.open){let pos=$('svlist').scrollTop;souvenirMatches();$('svlist').scrollTop=pos}
 }
@@ -386,30 +501,20 @@ function render(){
  const lineup=[h,...H.filter(x=>x!==h&&savedIndices(x).length).sort((a,b)=>cap(a).localeCompare(cap(b)))]
  $('heroes').innerHTML=lineup.map(x=>`<button class="hero ${h===x?'selected':''}" aria-pressed="${h===x}" onclick="chooseHero('${x}')">${pic(x)}<b>${cap(x)}</b>${h===x?'<i>'+ico('check')+'</i>':''}</button>`).join('')+'<button class="hero all" onclick="roster()">'+ico('db')+' All heroes (31)</button>'
  souvenirPanel()
- $('inventory').innerHTML=`<div class="row actions"><select aria-label="Build" id=build onchange="state.index[heroIndex()]=this.selectedIndex;resetView()">${l.map((x,i)=>'<option '+(x===b?'selected':'')+'>'+esc(x.name)+'</option>').join('')}</select><button class=plain title="Rename build" onclick="nameBuild(true)">${ico('pen')}</button><button class=plain title="Delete build" onclick="removeBuild()">${ico('trash')}</button><button class="tools slim" onclick="nameBuild(false)">${ico('plus')} New build</button><button class=slim onclick="nameBuild(false,true)">Save as</button><button class="primary slim" id=save onclick="saveCurrent()">${ico('save')} Save</button></div><div class=divider></div><div class="row inventorytitle"><span class=label>Inventory</span><span class=muted>${b.slots.filter(Boolean).length} / 6 slots</span><span class="costlabel muted">Total gold</span>${gold(b.slots.reduce((t,k)=>t+cost(k),0))}</div><div class=slots>${b.slots.map((k,i)=>`<div class=cell><button class="slot ${k?i===slot?'selected':'':'empty'}" onclick="${k?'slot='+i+';expanded=false;render()':'catalog('+i+')'}"><em>${i+1}</em>${k?pic(k)+'<b>'+D[k].n+'</b>'+gold(cost(k)):ico('plus')+'Add item'}</button>${k?`<button class=quick aria-label="Remove ${esc(D[k].n)} from slot ${i+1}" title="Remove ${esc(D[k].n)}" onclick="put(null,${i})">${ico('close')}</button>`:''}</div>`).join('')}</div>`
+ $('inventory').innerHTML=`<div class="row actions">${buildPicker(l)}<button class=plain title="Rename build" onclick="nameBuild(true)">${ico('pen')}</button><button class=plain title="Delete build" onclick="removeBuild()">${ico('trash')}</button><button class="tools slim" onclick="nameBuild(false)">${ico('plus')} New build</button><button class=slim onclick="nameBuild(false,true)">Save as</button><button class="primary slim" id=save onclick="saveCurrent()">${ico('save')} Save</button></div><div class=divider></div><div class="row inventorytitle"><span class=label>Inventory</span><span class=muted>${b.slots.filter(Boolean).length} / 6 slots</span><span class="costlabel muted">Total gold</span>${gold(b.slots.reduce((t,k)=>t+cost(k),0))}</div><div class=slots>${b.slots.map((k,i)=>`<div class=cell><button class="slot ${k?i===slot?'selected':'':'empty'}" onclick="${k?'slot='+i+';expanded=false;render()':'catalog('+i+')'}"><em>${i+1}</em>${k?pic(k)+'<b>'+D[k].n+'</b>'+gold(cost(k)):ico('plus')+'Add item'}</button>${k?`<button class=quick aria-label="Remove ${esc(D[k].n)} from slot ${i+1}" title="Remove ${esc(D[k].n)}" onclick="put(null,${i})">${ico('close')}</button>`:''}</div>`).join('')}</div>`
  let k=b.slots[slot];$('recipe').innerHTML=k?detail(k,false):'<div class="row"><h3 class=grow>Choose an item</h3><button onclick="catalog('+slot+')">Browse items</button></div>'
 
  persist()
-}
-function persist(){
- try{
-  localStorage.setItem(key,JSON.stringify(state))
-  $('status').innerHTML='<span class=accent>'+ico('check')+'</span> &nbsp; Autosaved on this device'
-  return true
- }catch{
-  $('status').textContent='Storage unavailable · Changes are temporary'
-  return false
- }
 }
 let saveTimer
 function saveCurrent(){
  const button=$('save'),previous=b.saved
  b.saved=true
  clearTimeout(saveTimer)
- if(persist()){
+ if(persist(true)){
   button.innerHTML=ico('check')+' Saved'
   button.classList.add('confirmed')
-  $('status').textContent=cap(h)+' · '+b.name+' saved on this device'
+  $('status').textContent=cap(h)+' · '+b.name+' saved in this browser'
  }else{
   b.saved=previous
   button.textContent='Save failed'
@@ -425,10 +530,10 @@ function detail(k,popup){
  <div class=parts>${(expanded?rows:direct).map(x=>'<div class="part row">'+pic(x.k)+'<b class=grow>'+x.n+'</b>'+gold(x.p)+'</div>').join('')}</div>
  ${(popup&&!allowed(k,h)?[]:[...variants]).map(x=>`<div class="row sp wrap"><span class=muted>${D[x].n}</span><select class=grow onchange="variant('${x}',+this.value);${popup?"inspect('"+k+"')":''}">${D[x].v.map((v,j)=>'<option value="'+j+'" '+(v===parts(x)?'selected':'')+'>'+v.map(y=>D[y].n).join(' + ')+'</option>').join('')}</select></div>`).join('')}`
 }
-function variant(x,v){b.variants[x]=v;render()}
+function variant(x,v){b.variants[x]=v;b.saved=true;render()}
 function put(k,i){
  if(i<0||i>5||k&&!allowed(k,h))return
- b.slots[i]=k
+ b.slots[i]=k;b.saved=true
  modal.close()
  if(k||slot===i||!b.slots[slot]){
   slot=k?i:Math.max(0,b.slots.findIndex(Boolean))
