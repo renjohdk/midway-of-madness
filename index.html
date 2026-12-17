@@ -314,6 +314,23 @@ select:hover,#build:hover{background-color:#303943}
 .actions #buildMenu button svg{display:block}
 #buildMenu button{min-height:34px}
 @media(any-pointer:coarse){#buildMenu button{min-height:42px}}
+#results .pickrow{display:flex;align-items:stretch;gap:6px;margin-bottom:6px}
+#results .pickrow button{margin:0}
+#results .pickrow .peek{width:42px;padding:0;color:var(--m);font-size:17px}
+#results .pickrow .peek:hover{color:var(--a)}
+#results .pickrow .pick{min-width:0;flex:1}
+.pick b{overflow-wrap:anywhere}
+.pick>svg{color:var(--a)}
+#dest{width:100%;margin-bottom:10px}
+.routes{margin-top:16px;border-top:1px solid var(--b);padding-top:14px}
+.routes summary{cursor:pointer;color:var(--a);font-size:13px;font-weight:550}
+.routes .label{margin:14px 0 7px;font-size:13px}
+.routes .choices{display:flex;flex-wrap:wrap;gap:7px}
+.routes .route{font-size:12px;padding:8px;flex-wrap:wrap;justify-content:flex-start;gap:7px}
+.route img{width:30px;border-radius:3px}
+.route[aria-pressed=true]{color:#ffdcac;background:#403329;border-color:#bc8e52}
+.route span{display:inline-flex;gap:6px;align-items:center}
+@media(max-width:600px){.pickrow .pick{padding:7px;gap:5px}.pickrow img{width:34px}.pickrow .money svg{display:none}.routes .choices{display:grid}.route img{width:24px}}
 </style><header><nav><svg class=logo viewBox="0 0 50 50"><path fill="#dc5037" fill-rule="evenodd" d="M3 4L46 2 48 46 2 48ZM3 8L37 47 47 40 10 3ZM25 12L39 10 38 24ZM10 26L23 39 9 40Z"/></svg><strong class="grow brand">Midway of Madness Build Planner</strong>
 <button onclick="library()" id=lib>Saved builds</button><button onclick="catalog()" id=db>Item database</button></nav></header><div id=warning role=alert hidden></div>
 <div class=banner>
@@ -528,9 +545,19 @@ function detail(k,popup){
  return `<div class="row wrap">${pic(k,'big')}<div class=grow><h2>${i.n}</h2><div class=row style="margin-top:6px">${gold(cost(k))}<span class="${i.t==='Antique'?'tag':'muted'}">${i.t}</span></div></div>${popup?'':`<button class=slim onclick="catalog(slot)">${ico('swap')} Swap</button><button class=plain title="Remove item" onclick="put(null,slot)">${ico('trash')} Remove</button>`}</div>${cost(k)!==i.p?'<p class=sp>Listed price '+i.p+' · Totals use base crafting costs.</p>':''}<div class=divider></div>
  <div class=row><span class="label grow">${direct.length?expanded?'Base components':'Components':'Base item'}</span>${direct.length?'<span class=muted>Recipe '+i.r+'g</span><button class="plain accent slim" onclick="expanded=!expanded;'+(popup?"inspect('"+k+"')":"render()")+'">'+(expanded?'Collapse':'Expand all')+'</button>':''}</div>
  <div class=parts>${(expanded?rows:direct).map(x=>'<div class="part row">'+pic(x.k)+'<b class=grow>'+x.n+'</b>'+gold(x.p)+'</div>').join('')}</div>
- ${(popup&&!allowed(k,h)?[]:[...variants]).map(x=>`<div class="row sp wrap"><span class=muted>${D[x].n}</span><select class=grow onchange="variant('${x}',+this.value);${popup?"inspect('"+k+"')":''}">${D[x].v.map((v,j)=>'<option value="'+j+'" '+(v===parts(x)?'selected':'')+'>'+v.map(y=>D[y].n).join(' + ')+'</option>').join('')}</select></div>`).join('')}`
+ ${variants.size?routeList(variants,popup):''}`
 }
-function variant(x,v){b.variants[x]=v;b.saved=true;render()}
+function routeList(variants,popup){
+ return `<details class=routes><summary>Recipe options</summary>${[...variants].map(x=>`<div class=label>${D[x].n} · ${D[x].r?D[x].r.toLocaleString('en-US')+' gold recipe':'No scroll'}</div><div class=choices>${D[x].v.map((v,j)=>{
+ const tag=popup?'div':'button'
+ return `<${tag} class="route row" ${popup?'':`aria-pressed="${v===parts(x)}" onclick="variant('${x}',${j})"`}>${v.map(y=>'<span>'+pic(y)+esc(D[y].n)+'</span>').join('<small>+</small>')}${v===parts(x)&&!popup?ico('check'):''}</${tag}>`
+ }).join('')}</div>`).join('')}</details>`
+}
+function variant(x,v){
+ b.variants[x]=v;b.saved=true;render()
+ const panel=$('recipe').querySelector('details')
+ if(panel)panel.open=true
+}
 function put(k,i){
  if(i<0||i>5||k&&!allowed(k,h))return
  b.slots[i]=k;b.saved=true
@@ -566,23 +593,36 @@ function nameBuild(rename,copy=false){
  modal.close();resetView()}
 }
 function removeBuild(){if(confirm('Delete '+b.name+'?')){let j=heroIndex(),l=state.list[j];l.splice(state.index[j],1);if(!l.length)l.push(blank());state.index[j]=0;resetView()}}
-function catalog(i){target=i;query='';filter='All';browse()}
+let fromDb=false
+function catalog(i){fromDb=i===undefined;target=fromDb?b.slots.indexOf(null):i;if(target<0)target=slot;query='';filter='All';browse()}
 function browse(){
- show(target===undefined?'Item Database':'Choose item · Slot '+(target+1),`<input type=search id=q style="width:100%" placeholder="Search items or components…" oninput="query=this.value;results()"><div class="row wrap sp"><select id=category onchange="filter=this.value;results()">${['All','Standard','Antique'].map(x=>'<option>'+x+'</option>').join('')}</select><span class=muted>${cap(h)} only</span><span class="tools muted" id=num></span></div><div id=results></div>`)
+ show(fromDb?'Item database':'Choose item · Slot '+(target+1),`${fromDb?`<select id=dest aria-label="Destination slot" onchange="target=Number(this.value)">${b.slots.map((x,j)=>'<option value="'+j+'" '+(target===j?'selected':'')+'>'+(x?'Replace '+D[x].n+' · Slot ':'Add to slot ')+(j+1)+'</option>').join('')}</select>`:''}<input type=search id=q style="width:100%" placeholder="Search items or components…" oninput="query=this.value;results()" onkeydown="if(event.key==='Enter'&&!event.isComposing)document.querySelector('#results .pick')?.click()"><div class="row wrap sp"><select id=category onchange="filter=this.value;results()">${['All','Standard','Antique'].map(x=>'<option>'+x+'</option>').join('')}</select><span class=muted>${cap(h)} only</span><span class="tools muted" id=num></span></div><div id=results></div>`)
  $('category').value=filter;$('q').value=query;$('q').focus();results()
 }
 function results(){
- let clean=s=>s.toLowerCase().replace(/['\s-]/g,''),ks=Object.keys(D).filter(k=>{let i=D[k];return allowed(k,h)&&(filter==='All'||i.t===filter)&&[i.n,...(i.aliases||[]),...parts(k).map(x=>D[x].n)].some(s=>clean(s).includes(clean(query)))})
+ let clean=s=>s.toLowerCase().replace(/['\s-]/g,''),ks=Object.keys(D).filter(k=>{let i=D[k];return allowed(k,h)&&(filter==='All'||i.t===filter)&&[i.n,...(i.aliases||[]),...i.v.flat().map(x=>D[x].n)].some(s=>clean(s).includes(clean(query)))})
  ks.sort((a,b)=>Number(clean(D[b].n).includes(clean(query)))-Number(clean(D[a].n).includes(clean(query)))||Number(allowed(b,h))-Number(allowed(a,h))||D[a].n.localeCompare(D[b].n))
  $('num').textContent=ks.length+' items'
- $('results').innerHTML=ks.map(k=>`<button onclick="expanded=false;inspect('${k}')">${pic(k)}<span class=grow>${D[k].n}<span class=muted style="display:block">${D[k].t}</span></span>${gold(cost(k))}</button>`).join('')||'<p>No matching items.</p>'
+ $('results').innerHTML=ks.map(k=>`<div class=pickrow><button class=pick onclick="put('${k}',target)">${pic(k)}<span class=grow><b>${esc(D[k].n)}</b><span class=muted style="display:block">${D[k].t}</span></span>${gold(cost(k))}${ico('plus')}</button><button class=peek aria-label="View ${esc(D[k].n)} recipe" title="View recipe" onclick="expanded=false;inspect('${k}')">ⓘ</button></div>`).join('')||'<p>No matching items.</p>'
  $('results').scrollTop=0
 }
 function inspect(k){
  if(!allowed(k,h))return
- let idx=target??b.slots.indexOf(null);if(idx<0)idx=slot
- show('<button class="plain accent" onclick="browse()">‹ All results</button>',detail(k,true)+`<div class=divider></div><div class="row destination"><select class=grow id=dest aria-label="Inventory slot">${b.slots.map((x,j)=>'<option value="'+j+'" '+(idx===j?'selected':'')+'>Slot '+(j+1)+' · '+(x?D[x].n:'Empty')+'</option>').join('')}</select><button class=primary onclick="put('${k}',+$('dest').value)">Set slot</button></div>`)
+ show('<button class="plain accent" onclick="browse()">‹ All results</button>',detail(k,true)+`<button class="primary sp" onclick="put('${k}',target)">${b.slots[target]?'Replace '+esc(D[b.slots[target]].n):'Add to slot '+(target+1)}</button>`)
 }
 function info(){show('Item data · 7.42a',`<p>Offline snapshot of the Midway shop. The wiki’s hero pools determine which items can be equipped. Souvenirs use each hero’s core and flex pools.</p><p class=sp>Gold totals use base parts plus recipe scrolls. Listed prices differ for Keen Optic, Telescope, Prince’s Knife, Paladin Sword, Slippers of the Abyss and Wand of the Brine.</p><a href="https://midwaymadness.org/antiques" target="_blank">Midway Madness</a><a href="https://midwaywiki.com/items" target="_blank">Midway Wiki</a><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3853959213" target="_blank">Steam guide</a><p class=sp>Dota 2 and game artwork © Valve Corporation.</p>`)}
 resetView()
+if(location.hostname.endsWith('.preview.chatgpt.site')){
+ let version=''
+ setInterval(async()=>{
+  if(document.hidden||modal.open||dirty||blocked||recovering)return
+  try{
+   const res=await fetch(location.pathname,{method:'HEAD',cache:'no-store'})
+   const stamp=res.headers.get('Last-Modified')
+   if(!res.ok||!stamp)return
+   if(version&&stamp!==version&&!modal.open&&!dirty&&!blocked&&!recovering)location.reload()
+   else version=stamp
+  }catch{}
+ },4000)
+}
 </script></html>
